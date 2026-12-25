@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Pingvinknuff</title>
+<meta name="claude:search" content="Ett pusselspel där en pingvin knuffar trälådor till blå prickar i en liten isborg. Banorna slumpas fram med 3 till 5 lådor och går alltid att lösa. Spelas med svep, tryck eller knappar och har ångra, börja om och visa lösning. Rosa leksaksskal med mörk skärm. Liknar Sokoban, warehouse puzzle, box pushing game.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&display=swap">
+<style>
+:root{color-scheme:light;--shell:#f25c9a;--edge:#c93873;--ink:#3b0a24;--screen:#2a0f33;--btn:#ffd9e8}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--shell);color:var(--ink);font:500 16px/1.2 Fredoka,"Trebuchet MS",system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:3px solid #fff;outline-offset:1px}
+#app{height:100%;display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr);gap:8px;padding:8px 12px 12px;max-width:900px;margin:auto}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+<style>
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px}
+h1{margin:0;font-size:clamp(22px,6vw,34px);font-weight:600;line-height:1.05}
+#stat{font-size:15px;font-variant-numeric:tabular-nums}
+fieldset{display:flex;align-items:center;gap:4px;border:0;margin:0;padding:0}
+fieldset span{margin-right:4px}
+fieldset button{min-width:44px;height:44px;padding:0 10px;border-radius:22px;background:none}
+@media(max-width:360px){fieldset span{display:none}fieldset{gap:1px}}
+fieldset button[aria-pressed=true]{background:var(--ink);color:#fff}
+</style>
+<header>
+  <div><h1 id="title">Bana 1</h1><div id="stat">0 steg</div></div>
+  <fieldset id="boxes" aria-label="Antal lådor"><span>Lådor</span>
+    <button id="b3" data-k="3">3</button><button id="b4" data-k="4">4</button><button id="b5" data-k="5">5</button><button id="b0" data-k="0">3–5</button>
+  </fieldset>
+</header>
+<style>
+main{position:relative;background:var(--screen);border-radius:26px;border:6px solid var(--edge);touch-action:none;display:grid;place-items:center;overflow:hidden}
+#board{position:relative}
+#board svg{display:block;position:absolute;left:0;top:0}
+.o{position:absolute;left:0;top:0;transition:transform .11s linear}
+.o svg{width:100%;height:100%}
+.off .o{transition:none}
+.box .ok,.box.on .no{display:none}.box.on .ok{display:block}
+#msg{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:#fff;color:var(--ink);padding:8px 14px;border-radius:18px;font-size:15px;width:max-content;max-width:92%;text-align:center;pointer-events:none}
+#win{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:6px;background:#2a0f33d9;color:#fff;text-align:center;padding:12px}
+#win b{font-size:clamp(32px,11vw,52px);font-weight:600;line-height:1.05}
+#win button{margin-top:8px;height:48px;padding:0 24px;border-radius:24px;background:#ffc83d;color:#3b0a24;font-weight:600}
+[hidden]{display:none!important}
+</style>
+<main id="play" aria-label="Spelplan">
+  <div id="board"></div>
+  <div id="msg" role="status" hidden></div>
+  <div id="win" hidden><b>Klart!</b><span id="wtxt"></span><button id="next">Nästa bana</button></div>
+</main>
+<style>
+nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+nav button{height:50px;padding:0 2px 3px;border-radius:18px;background:var(--btn);box-shadow:inset 0 -4px #eda3c2;font-size:clamp(14px,4vw,17px);white-space:nowrap}
+nav button:active{box-shadow:none;padding:3px 2px 0}
+nav button:disabled{opacity:.55}
+kbd{font:inherit;display:none;margin-right:4px;color:#a3215a}.keys kbd{display:inline}
+@media(orientation:landscape) and (max-height:520px){
+#app{grid-template:minmax(0,1fr) auto/minmax(0,1fr) 210px;max-width:none}
+main{grid-area:1/1/3/2}header{grid-area:1/2;align-content:start}nav{grid-area:2/2;grid-template-columns:repeat(2,minmax(0,1fr))}fieldset span{display:none}}
+</style>
+<nav>
+  <button id="undo"><kbd>1</kbd>Ångra</button>
+  <button id="again"><kbd>3</kbd>Börja om</button>
+  <button id="solve"><kbd>7</kbd><span id="solvet">Lösning</span></button>
+  <button id="fresh"><kbd>9</kbd>Ny bana</button>
+</nav>
+</div>
+<script>
+/* Bangenerator: börjar med lådorna PÅ målen och drar dem baklänges.
+   Allt den hittar går därför att lösa, och djupet är minsta antalet knuffar. */
+function gen(k,target,tall){
+  const ri=n=>Math.random()*n|0,t0=Date.now(),CAP=9000;let best=null;
+  for(let tries=0;tries<300;tries++){
+    if(best&&(tries>=6||Date.now()-t0>1200))break;
+    let W=7+ri(2),H=7+ri(3);if(!tall)[W,H]=[H,W];
+    const N=W*H,D=[-W,W,-1,1],fl=new Uint8Array(N);
+    const want=Math.min(10+k*3+ri(5),(W-2)*(H-2)*.75|0);
+    let x=1+ri(W-2),y=1+ri(H-2),d=ri(4),n=0;
+    for(let i=0;i<500&&n<want;i++){
+      const bw=1+ri(2),bh=1+ri(2);
+      for(let a=0;a<bh;a++)for(let b=0;b<bw;b++){const X=x+b,Y=y+a;if(X<W-1&&Y<H-1&&!fl[Y*W+X]){fl[Y*W+X]=1;n++}}
+      if(Math.random()<.45)d=ri(4);
+      const nx=x+(d==3)-(d==2),ny=y+(d==1)-(d==0);
+      if(nx>0&&ny>0&&nx<W-1&&ny<H-1){x=nx;y=ny}else d=ri(4);
+    }
+    const cells=[];for(let i=0;i<N;i++)if(fl[i])cells.push(i);
+    const goals=[];while(goals.length<k){const c=cells[ri(cells.length)];if(!goals.includes(c))goals.push(c)}
+    goals.sort((a,b)=>a-b);
+    const occ=new Uint8Array(N),A=new Int32Array(N),B=new Int32Array(N),q=new Int32Array(N);let st=0;
+    const flood=(s,M)=>{st++;let h=0,t=1,m=s;q[0]=s;M[s]=st;while(h<t){const c=q[h++];if(c<m)m=c;for(const e of D){const v=c+e;if(fl[v]&&!occ[v]&&M[v]!==st){M[v]=st;q[t++]=v}}}return m};
+    const S=[],seen=new Set(),key=(b,p)=>String.fromCharCode(...b,p);
+    for(const g of goals)occ[g]=1;
+    for(const c of cells)if(!occ[c]){const p=flood(c,B),K=key(goals,p);if(!seen.has(K)){seen.add(K);S.push({b:goals,p,par:-1,dep:0})}}
+    for(const g of goals)occ[g]=0;
+    for(let h=0;h<S.length&&S.length<CAP;h++){
+      const s=S[h];for(const b of s.b)occ[b]=1;
+      flood(s.p,A);const a=st;
+      for(let i=0;i<k;i++)for(let e=0;e<4;e++){
+        const b=s.b[i],p=b+D[e],r=p+D[e];
+        if(A[p]!==a||!fl[r]||occ[r])continue;
+        occ[b]=0;occ[p]=1;
+        const m=flood(r,B),nb=s.b.slice();nb[i]=p;nb.sort((u,v)=>u-v);
+        const K=key(nb,m);if(!seen.has(K)){seen.add(K);S.push({b:nb,p:m,par:h,dep:s.dep+1,from:p,to:b,at:r,dir:e^1})}
+        occ[b]=1;occ[p]=0;
+      }
+      for(const b of s.b)occ[b]=0;
+    }
+    const mx=S[S.length-1].dep;if(mx<Math.min(target,k+2))continue;
+    const tg=Math.min(mx,target),pool=[];S.forEach((s,i)=>{if(s.dep<=tg&&s.dep>=tg-2)pool.push(i)});
+    for(let j=0;j<40;j++){
+      const i=pool[ri(pool.length)],s=S[i];let sw=0,last=-1;
+      for(let c=s;c.par>=0;c=S[c.par]){if(c.from!==last)sw++;last=c.to}
+      const off=s.b.filter(b=>!goals.includes(b)).length,score=sw*2+off*4-Math.abs(s.dep-target)*2;
+      if(off<2||best&&score<=best.score)continue;
+      for(const b of s.b)occ[b]=1;
+      flood(s.p,A);const reach=cells.filter(c=>A[c]===st),start=reach[ri(reach.length)];
+      let sol='',pl=start;
+      const walk=to=>{const pr={[to]:-1},Q=[to];for(let h=0;h<Q.length;h++){const c=Q[h];if(c===pl)break;for(let e=0;e<4;e++){const v=c+D[e];if(fl[v]&&!occ[v]&&!(v in pr)){pr[v]=e^1;Q.push(v)}}}while(pl!==to){sol+='udlr'[pr[pl]];pl+=D[pr[pl]]}};
+      for(let c=s;c.par>=0;c=S[c.par]){walk(c.at);sol+='udlr'[c.dir];occ[c.from]=0;occ[c.to]=1;pl=c.from}
+      occ.fill(0);
+      best={score,W,H,fl:[...fl],goals,boxes:s.b.slice(),start,sol,min:s.dep};
+    }
+  }
+  // Beskär tomma kanter
+  const {W,H,fl,goals,boxes,start,sol,min}=best;let x0=W,x1=0,y0=H,y1=0;
+  fl.forEach((f,i)=>{if(f){const x=i%W,y=i/W|0;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}});
+  x0--;y0--;const w=x1-x0+2,h=y1-y0+2,m=i=>((i/W|0)-y0)*w+i%W-x0;
+  const f2=Array(w*h).fill(0);fl.forEach((f,i)=>{if(f)f2[m(i)]=1});
+  return{w,h,fl:f2,goals:goals.map(m),boxes:boxes.map(m),start:m(start),sol,min,k};
+}
+</script>
+<script>
+{
+const $=i=>document.getElementById(i),KEY='pingvinknuff1';
+let n=1,mode=0,L=null,hist='',pl,bx,face,els=[],pen,C=30,timer=0,won=false,helped=false,busy=false,dead=null,worker=null,wid=0,cache=null,waiting=null,mt=0,wt=0;
+
+/* ---- Bilder ---- */
+const P='#1d2b53',eye=(x,y)=>`<circle cx="${x}" cy="${y}" r="2.3" fill="#fff"/><circle cx="${x+.4}" cy="${y+.3}" r="1.2" fill="#111"/>`;
+const feet='<ellipse cx="15" cy="36" rx="5" ry="2.6" fill="#ff9d2e"/><ellipse cx="25" cy="36" rx="5" ry="2.6" fill="#ff9d2e"/>',
+ body=`<ellipse cx="20" cy="21" rx="13" ry="16" fill="${P}"/>`,scarf='<path d="M8.5 20q11.5 6 23 0v4.500q-11.500 6-23 0z" fill="#ffc83d"/>',
+ wing=`<path d="M8 21q-5 5-3 10 5-2 6-7zM32 21q5 5 3 10-5-2-6-7z" fill="#121c3a"/>`;
+const FACE={
+ d:feet+wing+body+'<ellipse cx="20" cy="25" rx="9" ry="10.500" fill="#fff"/><path d="M11 14q4-6 9-1 5-5 9 1 0 5-9 6-9-1-9-6z" fill="#fff"/>'+eye(16,13.5)+eye(24,13.5)+'<path d="M17 16.500h6l-3 4z" fill="#ff9d2e"/>'+scarf+'<path d="M24 23l5-1 1 8-4 1z" fill="#e8a81c"/>',
+ u:feet+wing+body+scarf+'<path d="M18 24h5l1 9h-5z" fill="#e8a81c"/><path d="M14 9q5-4 11 0" stroke="#4a5f96" stroke-width="2" fill="none" stroke-linecap="round"/>',
+ r:'<ellipse cx="22" cy="36" rx="7" ry="2.600" fill="#ff9d2e"/>'+body+'<path d="M24 9q8 5 8 14t-6 11q-6-4-5-13z" fill="#fff"/>'+eye(26,13)+'<path d="M31 14l7 2.500-7 2.500z" fill="#ff9d2e"/>'+scarf+'<path d="M10 22l-6 6 5 3 5-6z" fill="#e8a81c"/><path d="M17 24q-4 5-1 9 5-2 5-8z" fill="#121c3a"/>'};
+const penguin=f=>`<svg viewBox="0 0 40 40"${f=='l'?' style="transform:scaleX(-1)"':''}><ellipse cx="20" cy="37" rx="14" ry="2.500" fill="#0004"/>${FACE[f=='l'?'r':f]}</svg>`;
+const crate=(a,b,c,k)=>`<g class="${k}"><rect x="2" y="2" width="36" height="36" rx="4" fill="${c}"/><rect x="2" y="2" width="36" height="33" rx="4" fill="${a}"/><rect x="7" y="7" width="26" height="23" fill="${b}"/><path d="M9 9l22 19M31 9L9 28" stroke="${a}" stroke-width="5"/></g>`;
+const boxSvg='<svg viewBox="0 0 40 40">'+crate('#f7a13a','#c96f1c','#8f4a10','no')+crate('#5fd0ff','#1b86c9','#0c5688','ok')+'<path class="ok" d="M12 19l6 6 11-12" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const wallSvg=(x,y,cap)=>`<g transform="translate(${x*40} ${y*40})"><rect width="40" height="40" fill="#7fb3c4"/><path d="M1 1h38v17H1zM1 21h17v17H1zM21 21h18v17H21z" fill="#d9f1f5"/><path d="M1 14h38v4H1zM1 34h17v4H1zM21 34h18v4H21z" fill="#b3dbe4"/>${cap?'<path d="M0 0h40v7q-4 6-8 1-5 6-10 0-5 7-11 1-6 5-11-1z" fill="#fff"/>':''}</g>`;
+
+/* ---- Regler ---- */
+const dirs=()=>({u:-L.w,d:L.w,l:-1,r:1});
+const done=()=>bx.every(b=>L.goals.includes(b));
+function step(c){const e=dirs()[c],t=pl+e,i=bx.indexOf(t);
+  if(!L.fl[t])return false;
+  if(i>=0){if(!L.fl[t+e]||bx.includes(t+e))return false;bx[i]=t+e}
+  pl=t;return i>=0?2:1}
+function replay(){pl=L.start;bx=L.boxes.slice();face='d';for(const c of hist){step(c);face=c}}
+function pushes(){let k=0;const s=[pl,bx];pl=L.start;bx=L.boxes.slice();for(const c of hist)if(step(c)==2)k++;[pl,bx]=s;return k}
+function findDead(){const ok=new Set(L.goals),q=[...ok],D=Object.values(dirs());
+  while(q.length){const c=q.pop();for(const e of D)if(L.fl[c+e]&&L.fl[c+2*e]&&!ok.has(c+e)){ok.add(c+e);q.push(c+e)}}
+  dead=L.fl.map((f,i)=>f&&!ok.has(i))}
+
+/* ---- Rita ---- */
+function build(){const b=$('board'),{w,h,fl}=L;let s='';
+  const F=(x,y)=>x>=0&&y>=0&&x<w&&y<h&&fl[y*w+x];
+  const wall=(x,y)=>{if(x<0||y<0||x>=w||y>=h||F(x,y))return false;for(let a=-1;a<2;a++)for(let c=-1;c<2;c++)if(F(x+a,y+c))return true;return false};
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    if(F(x,y))s+=`<rect x="${x*40}" y="${y*40}" width="40.500" height="40.500" fill="${(x+y)%2?'#5b2266':'#642871'}"/>`+(!F(x,y-1)?`<rect x="${x*40}" y="${y*40}" width="40" height="6" fill="#0004"/>`:'');
+    else if(wall(x,y))s+=wallSvg(x,y,!wall(x,y-1)&&!F(x,y-1))}
+  for(const g of L.goals)s+=`<circle cx="${g%w*40+20}" cy="${(g/w|0)*40+20}" r="11" fill="#2fb4ff"/><circle cx="${g%w*40+16.5}" cy="${(g/w|0)*40+16}" r="3" fill="#c9ecff"/>`;
+  b.innerHTML=`<svg id="bg" viewBox="0 0 ${w*40} ${h*40}">${s}</svg>`+L.boxes.map(()=>`<div class="o box">${boxSvg}</div>`).join('')+'<div class="o" id="pen"></div>';
+  els=[...b.querySelectorAll('.box')];pen=$('pen');pen.f='';size()}
+function size(){if(!L)return;const p=$('play');C=Math.max(12,Math.floor(Math.min((p.clientWidth-8)/L.w,(p.clientHeight-8)/L.h)));
+  const b=$('board');b.style.width=C*L.w+'px';b.style.height=C*L.h+'px';const g=$('bg');g.setAttribute('width',C*L.w);g.setAttribute('height',C*L.h);
+  for(const e of[...els,pen])e.style.width=e.style.height=C+'px';
+  b.classList.add('off');draw();b.offsetWidth;b.classList.remove('off')}
+function draw(){const at=i=>`translate(${i%L.w*C}px,${(i/L.w|0)*C}px)`;
+  bx.forEach((b,i)=>{els[i].style.transform=at(b);els[i].classList.toggle('on',L.goals.includes(b))});
+  pen.style.transform=at(pl);if(pen.f!==face){pen.f=face;pen.innerHTML=penguin(face)}
+  $('title').textContent='Bana '+n;$('stat').textContent=hist.length+' steg';
+  $('undo').disabled=$('again').disabled=!hist||!!timer;
+  for(const b of $('boxes').children)if(b.dataset.k)b.setAttribute('aria-pressed',+b.dataset.k===mode)}
+function say(t){clearTimeout(mt);$('msg').textContent=t;$('msg').hidden=!t;if(t)mt=setTimeout(()=>$('msg').hidden=true,2600)}
+const state=()=>({n,mode,L,hist:timer?'':hist,helped});
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state()))}catch(e){}}
+
+/* ---- Spela ---- */
+function move(c){if(busy||won||!L)return false;face=c;const r=step(c);
+  if(r){hist+=c;const b=pl+dirs()[c];if(r==2&&dead[b]&&!timer)say('Lådan sitter fast där. Ångra?');else if(r==2)say('')}
+  draw();if(r&&!timer)save();if(r==2&&done())win();return r}
+function win(){won=true;clearInterval(timer);const demo=timer;timer=0;$('solvet').textContent='Lösning';say('');
+  $('wtxt').textContent=demo||helped?`Så går den att lösa: ${L.min} knuffar`:`${hist.length} steg, ${pushes()} knuffar (minst ${L.min})`;
+  if(!helped)n++;L.over=1;save();setTimeout(()=>{if(won)$('win').hidden=false},250);wt=setTimeout(next,3200)}
+function next(){if(!won)return;clearTimeout(wt);newLevel()}
+function stop(){clearInterval(timer);timer=0;clearInterval(walkT);walkT=0;$('solvet').textContent='Lösning'}
+function undo(){if(won||busy||!hist)return;stop();hist=hist.slice(0,-1);replay();say('');draw();save()}
+function again(){if(won||busy)return;stop();hist='';replay();say('');draw();save()}
+function solve(){if(won||busy)return;if(timer){again();return}again();helped=true;save();let i=0;$('solvet').textContent='Stopp';
+  timer=setInterval(()=>move(L.sol[i++]),230);draw()}
+let walkT=0;
+function walkTo(t){if(!L.fl[t]||bx.includes(t)){const e=Object.entries(dirs()).find(([,v])=>pl+v===t);if(e)move(e[0]);return}
+  const pr={[pl]:''},q=[pl],D=Object.entries(dirs());
+  for(let h=0;h<q.length&&!(t in pr);h++)for(const[c,e]of D){const v=q[h]+e;if(L.fl[v]&&!bx.includes(v)&&!(v in pr)){pr[v]=pr[q[h]]+c;q.push(v)}}
+  const p=pr[t];if(!p)return;let i=0;move(p[i++]);if(i<p.length)walkT=setInterval(()=>{move(p[i++]);if(i>=p.length){clearInterval(walkT);walkT=0}},110)}
+
+/* ---- Nya banor, räknas fram i bakgrunden ---- */
+const want=()=>({k:mode||3+(Math.random()*3|0),target:Math.round(6+Math.min(n,30)*.8+Math.random()*4),tall:innerHeight>=innerWidth});
+try{worker=new Worker(URL.createObjectURL(new Blob([gen.toString()+';onmessage=e=>{const a=e.data;postMessage({id:a.id,mode:a.mode,L:gen(a.k,a.target,a.tall)})}'],{type:'text/javascript'})));
+  worker.onmessage=e=>{if(e.data.id!==wid)return;wid=-wid;if(waiting){const f=waiting;waiting=null;f(e.data.L)}else cache=e.data};
+  worker.onerror=()=>{worker=null;if(waiting){const f=waiting;waiting=null;const w=want();f(gen(w.k,w.target,w.tall))}}}catch(e){worker=null}
+function ask(){if(worker){wid=Math.abs(wid)+1;worker.postMessage({id:wid,mode,...want()})}}
+function newLevel(){stop();clearTimeout(wt);won=false;busy=true;$('win').hidden=true;
+  const go=l=>{busy=false;helped=false;say('');load(l,'');save();ask()};
+  if(cache&&cache.mode===mode){const l=cache.L;cache=null;return go(l)}
+  cache=null;say('Bygger en ny bana …');clearTimeout(mt);
+  if(worker){const pending=wid>0&&askedMode===mode;waiting=go;if(!pending)ask();askedMode=mode}
+  else setTimeout(()=>{const w=want();go(gen(w.k,w.target,w.tall))},30)}
+let askedMode=0;
+function load(l,h){L=l;hist=h||'';replay();findDead();build()}
+
+/* ---- Styrning ---- */
+const p=$('play');let sx,sy,on=false,id;
+p.addEventListener('pointerdown',e=>{if(e.target.closest('button'))return;if(walkT){clearInterval(walkT);walkT=0}on=true;id=e.pointerId;sx=e.clientX;sy=e.clientY;try{p.setPointerCapture(id)}catch(x){}});
+p.addEventListener('pointermove',e=>{if(!on||e.pointerId!==id)return;const x=e.clientX-sx,y=e.clientY-sy;
+  if(Math.max(Math.abs(x),Math.abs(y))<18)return;on=false;if(timer)return again();if(won)return next();
+  move(Math.abs(x)>Math.abs(y)?x>0?'r':'l':y>0?'d':'u')});
+p.addEventListener('pointerup',e=>{if(!on||e.pointerId!==id)return;on=false;if(busy||timer)return;if(won)return next();
+  const r=$('board').getBoundingClientRect(),x=Math.floor((e.clientX-r.left)/C),y=Math.floor((e.clientY-r.top)/C);if(x>=0&&y>=0&&x<L.w&&y<L.h)walkTo(y*L.w+x)});
+p.addEventListener('pointercancel',()=>on=false);
+const K={ArrowUp:'u',ArrowDown:'d',ArrowLeft:'l',ArrowRight:'r',w:'u',s:'d',a:'l',d:'r',2:'u',8:'d',4:'l',6:'r'},
+ F={1:undo,z:undo,Backspace:undo,3:again,7:solve,9:()=>newLevel()};
+addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.length==1?e.key.toLowerCase():e.key;
+  if(/^\d$/.test(k))document.body.classList.add('keys');
+  if(K[k]){e.preventDefault();if(timer)return again();if(won)return e.repeat||next();if(walkT){clearInterval(walkT);walkT=0}move(K[k])}
+  else if(F[k]){e.preventDefault();if(!e.repeat||F[k]===undo)F[k]()}
+  else if(k=='Enter'&&won){e.preventDefault();next()}});
+$('undo').onclick=undo;$('again').onclick=again;$('solve').onclick=solve;$('fresh').onclick=()=>newLevel();$('next').onclick=next;
+$('boxes').onclick=e=>{const b=e.target.closest('button');if(!b)return;mode=+b.dataset.k;newLevel()};
+const ro=new ResizeObserver(size);ro.observe(p);
+
+function start(d){if(!d||!d.L){try{d=JSON.parse(localStorage.getItem(KEY))}catch(e){}}
+  if(d&&d.L){n=d.n||1;mode=d.mode||0;if(!d.L.over){helped=!!d.helped;load(d.L,d.hist);save();ask();askedMode=mode;return}}
+  newLevel()}
+const hot=window.claude?.hot;hot?.snapshot?.(state);
+if(hot?.ready)hot.ready(start);else start(hot?.data);
+}
+</script>
+</body>
+</html>
